@@ -6,15 +6,19 @@ Streams MP4 files from disk to browser with HTTP range support.
 from pathlib import Path
 from urllib.parse import quote
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse, HTMLResponse
+from fastapi.responses import StreamingResponse, HTMLResponse, FileResponse
 
 app = FastAPI(title="Local Video Streamer")
 
-# Configure your video directory
+# Configure your video and ad directories
 VIDEO_DIR = Path(__file__).parent / "videos"
 VIDEO_DIR.mkdir(exist_ok=True)
 
+ADS_DIR = Path(__file__).parent / "ads"
+ADS_DIR.mkdir(exist_ok=True)
+
 ALLOWED_EXTENSIONS = {".mp4", ".webm", ".ogg"}
+ALLOWED_AD_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
 MIME_TYPES = {
     ".mp4": "video/mp4",
     ".webm": "video/webm",
@@ -104,15 +108,37 @@ async def stream_video(filename: str, request: Request):
     )
 
 
+@app.get("/ad")
+async def get_ad():
+    """Serve a static ad image from the ads/ directory."""
+    ad_files = sorted(
+        f for f in ADS_DIR.iterdir()
+        if f.is_file() and f.suffix.lower() in ALLOWED_AD_EXTENSIONS
+    )
+    if not ad_files:
+        raise HTTPException(status_code=404, detail="No ad image found")
+
+    # Prefer a custom user ad over the bundled default_ad.svg
+    custom_ads = [f for f in ad_files if f.name != "default_ad.svg"]
+    chosen = custom_ads[0] if custom_ads else ad_files[0]
+    return FileResponse(chosen)
+
+
 @app.get("/watch/{filename}")
-async def watch_video(filename: str):
-    """Return an HTML page with video player."""
+async def watch_video(
+    filename: str,
+    ad_at: float | None = None,
+    ad_duration: int = 5,
+):
+    """Return an HTML page with video player and mid-roll static image ad."""
     file_path = get_video_path(filename)
     if file_path.suffix.lower() not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"Unsupported format {file_path.suffix}")
 
     media_type = MIME_TYPES.get(file_path.suffix.lower(), "video/mp4")
     encoded_filename = quote(filename)
+    ad_at_js = "null" if ad_at is None else str(max(0.0, ad_at))
+    ad_duration_safe = max(1, ad_duration)
 
     html = f"""
     <!DOCTYPE html>
@@ -125,7 +151,14 @@ async def watch_video(filename: str):
             body {{ margin: 0; background: #0b0f19; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 100vh; }}
             .container {{ width: 90%; max-width: 960px; display: flex; flex-direction: column; align-items: center; gap: 16px; }}
             h1 {{ font-size: 1.25rem; font-weight: 500; color: #94a3b8; margin: 0; }}
-            video {{ width: 100%; max-height: 80vh; border-radius: 12px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5); background: #000; }}
+            .player-wrapper {{ position: relative; width: 100%; border-radius: 12px; overflow: hidden; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5); background: #000; }}
+            video {{ width: 100%; max-height: 80vh; display: block; background: #000; }}
+            .ad-overlay {{ position: absolute; inset: 0; background: #000; display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 10; }}
+            .ad-overlay.active {{ display: flex; }}
+            .ad-overlay img {{ width: 100%; height: 100%; object-fit: contain; }}
+            .ad-badge {{ position: absolute; top: 14px; left: 14px; background: rgba(15, 23, 42, 0.85); color: #facc15; padding: 6px 12px; border-radius: 6px; font-size: 0.85rem; font-weight: 600; }}
+            .ad-skip {{ position: absolute; bottom: 18px; right: 18px; background: rgba(15, 23, 42, 0.9); color: #fff; border: 1px solid rgba(255, 255, 255, 0.3); padding: 8px 16px; border-radius: 6px; font-size: 0.9rem; cursor: pointer; }}
+            .ad-skip:disabled {{ opacity: 0.6; cursor: not-allowed; }}
             a {{ color: #38bdf8; text-decoration: none; font-size: 0.9rem; }}
             a:hover {{ text-decoration: underline; }}
         </style>
@@ -133,12 +166,86 @@ async def watch_video(filename: str):
     <body>
         <div class="container">
             <h1>{filename}</h1>
-            <video controls autoplay playsinline>
-                <source src="/video/{encoded_filename}" type="{media_type}">
-                Your browser does not support the video tag.
-            </video>
+            <div class="player-wrapper">
+                <video id="video-player" controls autoplay playsinline>
+                    <source src="/video/{encoded_filename}" type="{media_type}">
+                    Your browser does not support the video tag.
+                </video>
+                <div id="ad-overlay" class="ad-overlay">
+                    <div id="ad-badge" class="ad-badge">Ad • {ad_duration_safe}s</div>
+                    <img src="/ad" alt="Advertisement">
+                    <button id="ad-skip" class="ad-skip" disabled>Skip Ad</button>
+                </div>
+            </div>
             <a href="/">← Back to video list</a>
         </div>
+        <script>
+            const video = document.getElementById("video-player");
+            const adOverlay = document.getElementById("ad-overlay");
+            const adBadge = document.getElementById("ad-badge");
+            const adSkipBtn = document.getElementById("ad-skip");
+
+            const AD_AT_OVERRIDE = {ad_at_js};
+            const AD_DURATION = {ad_duration_safe};
+            const SKIP_AFTER = Math.min(2, AD_DURATION);
+
+            let adTriggerTime = AD_AT_OVERRIDE;
+            let hasShownAd = false;
+            let adTimer = null;
+
+            video.addEventListener("loadedmetadata", () => {{
+                if (adTriggerTime === null && Number.isFinite(video.duration)) {{
+                    adTriggerTime = video.duration / 2;
+                }}
+            }});
+
+            function finishAd() {{
+                if (adTimer) {{
+                    clearInterval(adTimer);
+                    adTimer = null;
+                }}
+                adOverlay.classList.remove("active");
+                video.play();
+            }}
+
+            function startAd() {{
+                hasShownAd = true;
+                video.pause();
+                adOverlay.classList.add("active");
+
+                let remaining = AD_DURATION;
+                let elapsed = 0;
+                adBadge.textContent = `Ad • ${{remaining}}s`;
+                adSkipBtn.disabled = true;
+                adSkipBtn.textContent = `Skip in ${{SKIP_AFTER}}s`;
+
+                adTimer = setInterval(() => {{
+                    remaining -= 1;
+                    elapsed += 1;
+
+                    if (remaining <= 0) {{
+                        finishAd();
+                        return;
+                    }}
+
+                    adBadge.textContent = `Ad • ${{remaining}}s`;
+                    if (elapsed >= SKIP_AFTER) {{
+                        adSkipBtn.disabled = false;
+                        adSkipBtn.textContent = "Skip Ad →";
+                    }} else {{
+                        adSkipBtn.textContent = `Skip in ${{SKIP_AFTER - elapsed}}s`;
+                    }}
+                }}, 1000);
+            }}
+
+            adSkipBtn.addEventListener("click", finishAd);
+
+            video.addEventListener("timeupdate", () => {{
+                if (!hasShownAd && adTriggerTime !== null && video.currentTime >= adTriggerTime) {{
+                    startAd();
+                }}
+            }});
+        </script>
     </body>
     </html>
     """

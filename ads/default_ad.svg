@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="50%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg)"/>
+  <circle cx="820" cy="110" r="140" fill="#38bdf8" opacity="0.12"/>
+  <circle cx="140" cy="460" r="180" fill="#818cf8" opacity="0.12"/>
+  <rect x="64" y="64" width="120" height="34" rx="17" fill="#facc15"/>
+  <text x="124" y="86" font-family="Segoe UI, Roboto, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">SPONSORED</text>
+  <text x="64" y="240" font-family="Segoe UI, Roboto, sans-serif" font-size="56" font-weight="700" fill="#f8fafc">Your Ad Goes Here</text>
+  <text x="64" y="300" font-family="Segoe UI, Roboto, sans-serif" font-size="24" fill="#cbd5e1">Drop any .png, .jpg, .webp, or .svg into the ads/ folder</text>
+  <text x="64" y="338" font-family="Segoe UI, Roboto, sans-serif" font-size="24" fill="#cbd5e1">to replace this default mid-roll banner.</text>
+  <rect x="64" y="395" width="240" height="52" rx="10" fill="#38bdf8"/>
+  <text x="184" y="427" font-family="Segoe UI, Roboto, sans-serif" font-size="18" font-weight="600" fill="#0f172a" text-anchor="middle">FastAPIVideo Ads</text>
+</svg>
